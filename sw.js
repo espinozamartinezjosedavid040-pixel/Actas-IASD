@@ -1,5 +1,5 @@
-const CACHE_NAME = 'actas-iasd-v1';
-const ASSETS = ['./', './index.html', './styles.css', './app.js', './sync.js', './manifest.json', './icon.svg'];
+const CACHE_NAME = 'actas-iasd-v2';
+const ASSETS = ['./', './index.html', './styles.css', './app.js', './app2.js', './app3.js', './sync.js', './manifest.json', './icon.svg'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE_NAME).then((c) => c.addAll(ASSETS)));
@@ -16,11 +16,7 @@ self.addEventListener('fetch', (e) => {
   if (new URL(e.request.url).origin !== location.origin) return;
   e.respondWith(
     fetch(e.request)
-      .then((res) => {
-        const copy = res.clone();
-        caches.open(CACHE_NAME).then((c) => c.put(e.request, copy));
-        return res;
-      })
+      .then((res) => { const c = res.clone(); caches.open(CACHE_NAME).then((ca) => ca.put(e.request, c)); return res; })
       .catch(() => caches.match(e.request).then((c) => c || caches.match('./index.html')))
   );
 });
