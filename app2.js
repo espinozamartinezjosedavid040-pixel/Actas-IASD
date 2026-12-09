@@ -47,7 +47,7 @@ function renderLibros() {
   const q = (document.getElementById('libros-search').value || '').trim().toLowerCase();
   const fil = libros.filter(b => b.nombre.toLowerCase().includes(q) || (b.desc||'').toLowerCase().includes(q) || (b.pdfName||'').toLowerCase().includes(q));
   document.getElementById('libros-grid').innerHTML = fil.length
-    ? fil.map(b => `<div class="book-card"><div><div style="display:flex;justify-content:space-between;gap:8px;"><h3 style="margin:0;font-size:17px;color:var(--navy);">📘 ${escapeHtml(b.nombre)}</h3><span style="font-size:12px;font-weight:700;color:var(--gold);">#${libros.indexOf(b)+1}</span></div><p style="margin:6px 0;font-size:13.5px;color:var(--muted);">${escapeHtml(b.desc||'')}</p><div class="book-meta">${b.pdfName?`<div>📄 PDF: <strong>${escapeHtml(b.pdfName)}</strong></div>`:'<div>📄 Sin PDF</div>'}${b.url?'<div>🔗 Enlace listo</div>':''}</div></div><div style="display:flex;gap:8px;flex-wrap:wrap;">${b.pdfName?`<button type="button" class="btn btn-primary btn-sm" style="flex:1;" onclick="abrirPdfLibro('${b.id}')">📖 Abrir PDF</button>`:''}${b.url?`<a href="${escapeHtml(b.url)}" target="_blank" rel="noopener" class="btn btn-outline btn-sm" style="flex:1;text-decoration:none;">🔗 Enlace</a>`:''}<button type="button" class="btn btn-gold btn-sm" onclick="openEditarLibro('${b.id}')">✏️ Editar / Subir</button></div></div>`).join('')
+    ? fil.map(b => `<div class="book-card"><div><div style="display:flex;justify-content:space-between;gap:8px;"><h3 style="margin:0;font-size:17px;color:var(--navy);">📘 ${escapeHtml(b.nombre)}</h3><span style="font-size:12px;font-weight:700;color:var(--gold);">#${libros.indexOf(b)+1}</span></div><p style="margin:6px 0;font-size:13.5px;color:var(--muted);">${escapeHtml(b.desc||'')}</p><div class="book-meta">${b.pdfName?`<div>📄 ${escapeHtml(b.pdfName)} ${b.cloudPath?'☁️':''}</div>`:'<div>📄 Sin PDF</div>'}${b.url?'<div>🔗 Enlace listo</div>':''}</div></div><div style="display:flex;gap:8px;flex-wrap:wrap;">${(b.pdfName||b.cloudPath)?`<button type="button" class="btn btn-primary btn-sm" style="flex:1;" onclick="abrirPdfLibro('${b.id}')">📖 Ver Libro</button>`:''}${b.url?`<a href="${escapeHtml(b.url)}" target="_blank" rel="noopener" class="btn btn-outline btn-sm" style="flex:1;text-decoration:none;">🔗 Enlace</a>`:''}<button type="button" class="btn btn-gold btn-sm" onclick="openEditarLibro('${b.id}')">✏️ Editar / Subir</button></div></div>`).join('')
     : '<div class="card" style="grid-column:1/-1;text-align:center;color:var(--muted);">No se encontraron libros.</div>';
 }
 function openEditarLibro(id) {
@@ -62,18 +62,63 @@ async function guardarEdicionLibro() {
   b.nombre = document.getElementById('edit-libro-nombre').value.trim() || b.nombre;
   b.desc = document.getElementById('edit-libro-desc').value.trim(); b.url = document.getElementById('edit-libro-url').value.trim();
   const fi = document.getElementById('edit-libro-pdf');
-  if (fi.files && fi.files[0]) { const f = fi.files[0]; await idbPutFile(b.id, { blob: f, name: f.name, type: f.type||'application/pdf' }); b.pdfName = f.name; if (typeof enviarPdfPorConexiones === 'function') enviarPdfPorConexiones(b.id, f.name, f); }
+  if (fi.files && fi.files[0]) {
+    const f = fi.files[0];
+    await idbPutFile(b.id, { blob: f, name: f.name, type: f.type||'application/pdf' });
+    b.pdfName = f.name;
+    if (typeof uploadCloudPdf === 'function' && cloudUser) {
+      showToast('☁️ Subiendo PDF a la nube...');
+      const cp = await uploadCloudPdf(b.id, f);
+      if (cp) b.cloudPath = cp;
+    }
+  }
   saveLibros(); renderLibros(); closeModal('modal-libro'); showToast('Libro guardado');
 }
-async function eliminarPdfLibro() { const id = document.getElementById('edit-libro-id').value, b = libros.find(x => x.id === id); if (!b) return; await idbDeleteFile(b.id); b.pdfName = ''; saveLibros(); renderLibros(); document.getElementById('edit-libro-pdf-info').textContent = 'PDF eliminado.'; showToast('PDF quitado'); }
-async function abrirPdfLibro(id) {
-  const b = libros.find(x => x.id === id), rec = await idbGetFile(id);
-  if (!rec || !rec.blob) return showToast('No hay PDF guardado en este equipo.');
-  if (currentPdfUrl) URL.revokeObjectURL(currentPdfUrl); currentPdfUrl = URL.createObjectURL(rec.blob);
-  document.getElementById('visor-pdf-title').textContent = `${b?b.nombre:'PDF'} — ${rec.name}`;
-  document.getElementById('visor-pdf-frame').src = currentPdfUrl;
-  const dl = document.getElementById('visor-pdf-download'); dl.href = currentPdfUrl; dl.download = rec.name || 'documento.pdf';
-  document.getElementById('modal-visor-pdf').classList.add('open');
+async function eliminarPdfLibro() {
+  const id = document.getElementById('edit-libro-id').value, b = libros.find(x => x.id === id); if (!b) return;
+  await idbDeleteFile(b.id);
+  if (b.cloudPath && typeof deleteCloudPdf === 'function') await deleteCloudPdf(b.cloudPath);
+  b.pdfName = ''; b.cloudPath = ''; saveLibros(); renderLibros();
+  document.getElementById('edit-libro-pdf-info').textContent = 'PDF eliminado.'; showToast('PDF quitado');
 }
-function cerrarVisorPdf() { document.getElementById('visor-pdf-frame').src = 'about:blank'; if (currentPdfUrl) { URL.revokeObjectURL(currentPdfUrl); currentPdfUrl = null; } closeModal('modal-visor-pdf'); }
+
+let pdfDoc = null, pdfPage = 1;
+async function renderPdfPage(num) {
+  if (!pdfDoc) return;
+  pdfPage = Math.max(1, Math.min(num, pdfDoc.numPages));
+  document.getElementById('pdf-page-info').textContent = `Pág ${pdfPage} / ${pdfDoc.numPages}`;
+  const page = await pdfDoc.getPage(pdfPage), canvas = document.getElementById('pdf-canvas'), wrap = document.getElementById('pdf-canvas-wrap');
+  const vp1 = page.getViewport({ scale: 1 }), scale = Math.max(0.8, (wrap.clientWidth - 16) / vp1.width);
+  const dpr = window.devicePixelRatio || 1, vp = page.getViewport({ scale: scale * dpr });
+  canvas.width = vp.width; canvas.height = vp.height;
+  canvas.style.width = `${vp.width / dpr}px`; canvas.style.height = `${vp.height / dpr}px`;
+  await page.render({ canvasContext: canvas.getContext('2d'), viewport: vp }).promise;
+}
+function changePdfPage(delta) { if (pdfDoc) renderPdfPage(pdfPage + delta); }
+
+async function abrirPdfLibro(id) {
+  const b = libros.find(x => x.id === id);
+  let rec = await idbGetFile(id);
+  if ((!rec || !rec.blob || (b && b.pdfName && rec.name !== b.pdfName)) && b && b.cloudPath && typeof downloadCloudPdf === 'function') {
+    showToast('☁️ Descargando de la nube (solo esta vez)...');
+    const blob = await downloadCloudPdf(b.cloudPath);
+    if (blob) { rec = { blob, name: b.pdfName || 'libro.pdf', type: 'application/pdf' }; await idbPutFile(id, rec); }
+  }
+  if (!rec || !rec.blob) return showToast('Inicia sesión en la nube o sube el PDF.');
+  if (currentPdfUrl) URL.revokeObjectURL(currentPdfUrl);
+  currentPdfUrl = URL.createObjectURL(rec.blob);
+  document.getElementById('visor-pdf-title').textContent = `${b ? b.nombre : 'PDF'} — ${rec.name}`;
+  const dl = document.getElementById('visor-pdf-download'); dl.href = currentPdfUrl; dl.download = rec.name || 'libro.pdf';
+  document.getElementById('modal-visor-pdf').classList.add('open');
+
+  if (typeof pdfjsLib !== 'undefined') {
+    pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+    const buf = await rec.blob.arrayBuffer();
+    pdfDoc = await pdfjsLib.getDocument({ data: buf }).promise;
+    await renderPdfPage(1);
+  } else {
+    showToast('Toca "Guardar" para abrirlo sin internet');
+  }
+}
+function cerrarVisorPdf() { pdfDoc = null; if (currentPdfUrl) { URL.revokeObjectURL(currentPdfUrl); currentPdfUrl = null; } closeModal('modal-visor-pdf'); }
 function closeModal(id) { document.getElementById(id).classList.remove('open'); }
