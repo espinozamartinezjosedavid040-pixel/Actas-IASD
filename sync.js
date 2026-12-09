@@ -1,94 +1,181 @@
-function blobToDataURL(blob) { return new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = () => rej(r.error); r.readAsDataURL(blob); }); }
-function dataURLToBlob(url) {
-  const a = url.split(','), mime = (a[0].match(/:(.*?);/) || [])[1] || 'application/pdf', b = atob(a[1]);
-  let n = b.length; const u = new Uint8Array(n); while (n--) u[n] = b.charCodeAt(n);
-  return new Blob([u], { type: mime });
+const DEFAULT_SB_URL = 'https://fnvxbjbjcbzgkiwzbdtf.supabase.co';
+const DEFAULT_SB_KEY = 'sb_publishable_WF6e-6BXiDtmt6rbNv8myQ_0ZQjnSYP';
+const LS_SB_CFG = 'iasd_sb_cfg_v1', LS_UPDATED = 'iasd_updated_at_v1';
+
+let sb = null, cloudUser = null, sbChannel = null, cloudTimer = null;
+
+function getSbConfig() {
+  if (!DEFAULT_SB_URL.startsWith('PEGA_')) return { url: DEFAULT_SB_URL, key: DEFAULT_SB_KEY };
+  try { return JSON.parse(localStorage.getItem(LS_SB_CFG) || '{}'); } catch(e) { return {}; }
 }
 
-let peer = null, connections = [], syncTimer = null;
+function initSupabaseClient() {
+  if (typeof supabase === 'undefined') return false;
+  const cfg = getSbConfig();
+  if (!cfg.url || !cfg.key) return false;
+  sb = supabase.createClient(cfg.url.trim(), cfg.key.trim());
+  return true;
+}
+
 function openSyncModal() {
-  const sc = localStorage.getItem(LS_SYNC_CODE) || '';
-  if (sc) { document.getElementById('host-code-display').textContent = sc; document.getElementById('join-code-input').value = sc; }
+  const cfg = getSbConfig();
+  const box = document.getElementById('sb-config-box');
+  box.style.display = (!DEFAULT_SB_URL.startsWith('PEGA_')) ? 'none' : 'block';
+  if (cfg.url) document.getElementById('sb-url-input').value = cfg.url;
+  if (cfg.key) document.getElementById('sb-key-input').value = cfg.key;
+  refreshAuthUI();
   document.getElementById('modal-sync').classList.add('open');
 }
-function updateSyncPill(ok, lbl) {
-  const p = document.getElementById('pill-sync'), m = document.getElementById('sync-status-msg');
-  p.textContent = ok ? (lbl || '🟢 Vinculado') : '🔄 Vincular Cel/Tablet';
-  p.classList.toggle('online', !!ok);
-  if (m && lbl) m.textContent = 'Estado: ' + lbl;
+
+function guardarConfigNube() {
+  const url = document.getElementById('sb-url-input').value.trim();
+  const key = document.getElementById('sb-key-input').value.trim();
+  if (!url || !key) return showToast('Pega la URL y la Key');
+  localStorage.setItem(LS_SB_CFG, JSON.stringify({ url, key }));
+  initSupabaseClient();
+  showToast('Nube configurada');
+  refreshAuthUI();
 }
-function registerConnection(conn) {
-  connections.push(conn); updateSyncPill(true, `🟢 Conectado (${connections.length})`);
-  conn.on('data', async pkt => {
-    if (!pkt || !pkt.type) return;
-    if (pkt.type === 'REQUEST_SYNC') conn.send({ type:'FULL_SYNC', state, libros, historial: getHistorial(), plantilla: localStorage.getItem(LS_TEMPLATE)||null });
-    else if (pkt.type === 'FULL_SYNC' || pkt.type === 'STATE_UPDATE') {
-      isApplyingRemote = true;
-      if (pkt.state) state = { ...createEmptyState(), ...pkt.state };
-      if (pkt.libros) { libros = pkt.libros; saveLibros({ skipSync:true }); }
-      if (pkt.historial) localStorage.setItem(LS_HISTORY, JSON.stringify(pkt.historial));
-      if (pkt.plantilla) localStorage.setItem(LS_TEMPLATE, pkt.plantilla);
-      saveState({ skipSync:true }); renderAll(); isApplyingRemote = false; showToast('🔄 Sincronizado');
-    } else if (pkt.type === 'PDF_SYNC') {
-      const blob = dataURLToBlob(pkt.dataUrl);
-      await idbPutFile(pkt.bookId, { blob, name: pkt.name, type: blob.type });
-      const b = libros.find(x => x.id === pkt.bookId); if (b) { b.pdfName = pkt.name; saveLibros({ skipSync:true }); renderLibros(); }
-      showToast(`📘 PDF recibido: ${pkt.name}`);
-    }
-  });
-  conn.on('close', () => { connections = connections.filter(c => c !== conn); updateSyncPill(connections.length > 0, connections.length ? `🟢 Conectado (${connections.length})` : 'Desconectado'); });
+
+function refreshAuthUI() {
+  const pill = document.getElementById('pill-sync');
+  const msg = document.getElementById('sync-status-msg');
+  const outBox = document.getElementById('auth-logged-out');
+  const inBox = document.getElementById('auth-logged-in');
+  if (cloudUser) {
+    pill.textContent = `☁️ ${cloudUser.email}`;
+    pill.classList.add('online');
+    msg.textContent = 'Estado: ☁️ Sincronización automática activa';
+    document.getElementById('auth-user-email').textContent = cloudUser.email;
+    outBox.style.display = 'none'; inBox.style.display = 'block';
+  } else {
+    pill.textContent = '☁️ Iniciar Sesión';
+    pill.classList.remove('online');
+    msg.textContent = 'Inicia sesión con tu correo para sincronizar Tablet y Celular';
+    outBox.style.display = 'block'; inBox.style.display = 'none';
+  }
 }
-function iniciarModoHost() {
-  if (typeof Peer === 'undefined') return showToast('Sin internet para vínculo en vivo. Usa Opción 2 (Paquete).');
-  const code = localStorage.getItem(LS_SYNC_CODE) || String(Math.floor(100000 + Math.random()*900000));
-  localStorage.setItem(LS_SYNC_CODE, code); document.getElementById('host-code-display').textContent = code;
-  if (peer) peer.destroy(); connections = []; updateSyncPill(false, `Activando ${code}...`);
-  peer = new Peer('iasd-sec-' + code);
-  peer.on('open', () => { updateSyncPill(true, `🟢 Código activo: ${code}`); showToast(`Código ${code} listo`); });
-  peer.on('connection', conn => conn.on('open', () => { registerConnection(conn); conn.send({ type:'FULL_SYNC', state, libros, historial: getHistorial(), plantilla: localStorage.getItem(LS_TEMPLATE)||null }); showToast('📱 ¡Celular conectado!'); }));
-  peer.on('error', e => updateSyncPill(false, 'Error: ' + (e.type||'reintenta')));
+
+async function registrarCorreo() {
+  if (!sb && !initSupabaseClient()) return showToast('Falta configurar URL y Key de Supabase');
+  const email = document.getElementById('auth-email').value.trim();
+  const password = document.getElementById('auth-pass').value;
+  if (!email || password.length < 6) return showToast('Usa un correo válido y contraseña de 6+ caracteres');
+  const { data, error } = await sb.auth.signUp({ email, password });
+  if (error) return showToast('Error: ' + error.message);
+  if (data.user) { cloudUser = data.user; await onUserSignedIn(); showToast('¡Cuenta creada y vinculada!'); }
 }
-function conectarComoCelular(autoCode) {
-  if (typeof Peer === 'undefined') return showToast('Sin internet para vínculo en vivo. Usa Opción 2.');
-  const code = (autoCode || document.getElementById('join-code-input').value || '').trim().toUpperCase();
-  if (!code) return showToast('Escribe el código');
-  localStorage.setItem(LS_SYNC_CODE, code); if (peer) peer.destroy(); connections = []; updateSyncPill(false, `Conectando a ${code}...`);
-  peer = new Peer();
-  peer.on('open', () => { const conn = peer.connect('iasd-sec-' + code, { reliable:true }); conn.on('open', () => { registerConnection(conn); conn.send({ type:'REQUEST_SYNC' }); showToast('🔗 ¡Vinculado!'); }); });
-  peer.on('error', e => updateSyncPill(false, 'Error: ' + (e.type||'sin conexión')));
+
+async function entrarCorreo() {
+  if (!sb && !initSupabaseClient()) return showToast('Falta configurar URL y Key de Supabase');
+  const email = document.getElementById('auth-email').value.trim();
+  const password = document.getElementById('auth-pass').value;
+  if (!email || !password) return showToast('Escribe correo y contraseña');
+  const { data, error } = await sb.auth.signInWithPassword({ email, password });
+  if (error) return showToast('Error: ' + error.message);
+  cloudUser = data.user; await onUserSignedIn(); showToast('¡Sesión iniciada!');
 }
-function scheduleP2PBroadcast() { if (!connections.length) return; clearTimeout(syncTimer); syncTimer = setTimeout(() => connections.forEach(c => { if (c.open) c.send({ type:'STATE_UPDATE', state, libros }); }), 300); }
-async function enviarPdfPorConexiones(bookId, name, blob) { if (!connections.length) return; const dataUrl = await blobToDataURL(blob); connections.forEach(c => { if (c.open) c.send({ type:'PDF_SYNC', bookId, name, dataUrl }); }); }
-async function enviarTodosLosPdfsP2P() { if (!connections.length) return showToast('Conecta el celular primero'); let n=0; for (const b of libros) { const r = await idbGetFile(b.id); if (r&&r.blob) { await enviarPdfPorConexiones(b.id, r.name, r.blob); n++; } } showToast(n?`📚 ${n} PDF(s) enviados`:'No hay PDFs cargados'); }
-async function compartirEnlaceVinculo() {
-  const code = localStorage.getItem(LS_SYNC_CODE) || document.getElementById('host-code-display').textContent;
-  if (!code || code === '------') return showToast('Activa el código primero');
-  const url = `${location.origin}${location.pathname}?vincular=${encodeURIComponent(code)}`;
-  if (navigator.share) { try { await navigator.share({ title:'Vincular Secretaría IASD', text:`Código ${code}:`, url }); return; } catch(e){} }
-  try { await navigator.clipboard.writeText(url); showToast('Enlace copiado'); } catch(e) { showToast(`Código: ${code}`); }
+
+async function cerrarSesionCorreo() {
+  if (sb) await sb.auth.signOut();
+  if (sbChannel && sb) sb.removeChannel(sbChannel);
+  cloudUser = null; sbChannel = null; refreshAuthUI(); showToast('Sesión cerrada');
 }
+
+function applyCloudPayload(pkg, cloudMs) {
+  isApplyingRemote = true;
+  if (pkg.state) state = { ...createEmptyState(), ...pkg.state };
+  if (pkg.libros) { libros = pkg.libros; saveLibros({ skipSync: true }); }
+  if (pkg.historial) localStorage.setItem(LS_HISTORY, JSON.stringify(pkg.historial));
+  if (pkg.plantilla) localStorage.setItem(LS_TEMPLATE, pkg.plantilla);
+  if (cloudMs) localStorage.setItem(LS_UPDATED, String(cloudMs));
+  saveState({ skipSync: true });
+  renderAll();
+  isApplyingRemote = false;
+}
+
+async function pushToCloud() {
+  if (!sb || !cloudUser) return;
+  const nowIso = new Date().toISOString();
+  const payload = { state, libros, historial: getHistorial(), plantilla: localStorage.getItem(LS_TEMPLATE) || null };
+  const { error } = await sb.from('iasd_data').upsert({ user_id: cloudUser.id, payload, updated_at: nowIso });
+  if (!error) localStorage.setItem(LS_UPDATED, String(new Date(nowIso).getTime()));
+}
+
+async function pullFromCloud(force = false) {
+  if (!sb || !cloudUser) return;
+  const { data, error } = await sb.from('iasd_data').select('payload, updated_at').eq('user_id', cloudUser.id).maybeSingle();
+  if (error) return;
+  if (!data) { await pushToCloud(); return; }
+  const cloudMs = new Date(data.updated_at).getTime();
+  const localMs = parseInt(localStorage.getItem(LS_UPDATED) || '0', 10);
+  if (force || cloudMs > localMs + 1000) {
+    applyCloudPayload(data.payload || {}, cloudMs);
+    showToast('☁️ Datos actualizados desde la nube');
+  } else if (localMs > cloudMs + 1000) {
+    await pushToCloud();
+  }
+}
+
+async function onUserSignedIn() {
+  refreshAuthUI();
+  await pullFromCloud(false);
+  if (sbChannel) sb.removeChannel(sbChannel);
+  sbChannel = sb.channel('sync_' + cloudUser.id)
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'iasd_data', filter: `user_id=eq.${cloudUser.id}` }, (p) => {
+      if (!p.new || !p.new.payload) return;
+      const cloudMs = new Date(p.new.updated_at).getTime();
+      const localMs = parseInt(localStorage.getItem(LS_UPDATED) || '0', 10);
+      if (cloudMs > localMs + 1500) { applyCloudPayload(p.new.payload, cloudMs); showToast('☁️ Sincronizado automáticamente'); }
+    }).subscribe();
+}
+
+function scheduleP2PBroadcast() {
+  localStorage.setItem(LS_UPDATED, String(Date.now()));
+  if (!sb || !cloudUser) return;
+  clearTimeout(cloudTimer);
+  cloudTimer = setTimeout(() => pushToCloud(), 900);
+}
+
+async function uploadCloudPdf(bookId, file) {
+  if (!sb || !cloudUser) return null;
+  const path = `${cloudUser.id}/${bookId}.pdf`;
+  const { error } = await sb.storage.from('libros-iasd').upload(path, file, { upsert: true, contentType: 'application/pdf' });
+  if (error) { showToast('Error subiendo a nube: ' + error.message); return null; }
+  return path;
+}
+
+async function downloadCloudPdf(path) {
+  if (!sb || !cloudUser || !path) return null;
+  const { data, error } = await sb.storage.from('libros-iasd').download(path);
+  return error ? null : data;
+}
+
+async function deleteCloudPdf(path) {
+  if (!sb || !cloudUser || !path) return;
+  await sb.storage.from('libros-iasd').remove([path]);
+}
+
 async function exportarPaqueteCompleto() {
-  showToast('Empaquetando...'); const pdfs = {};
-  for (const b of libros) { const r = await idbGetFile(b.id); if (r&&r.blob) pdfs[b.id] = { name: r.name, dataUrl: await blobToDataURL(r.blob) }; }
-  const file = new File([JSON.stringify({ app:'secretaria-iasd-v1', state, libros, historial: getHistorial(), plantilla: localStorage.getItem(LS_TEMPLATE)||null, pdfs })], `respaldo-iasd-${state.junta.fecha||todayISO()}.json`, { type:'application/json' });
-  if (navigator.canShare && navigator.canShare({ files:[file] })) { try { await navigator.share({ title:'Respaldo IASD', files:[file] }); return; } catch(e){} }
-  const u = URL.createObjectURL(file), a = document.createElement('a'); a.href = u; a.download = file.name; a.click(); setTimeout(() => URL.revokeObjectURL(u), 1000); showToast('Paquete descargado');
+  const file = new File([JSON.stringify({ app: 'secretaria-iasd-v1', state, libros, historial: getHistorial(), plantilla: localStorage.getItem(LS_TEMPLATE) || null })], `respaldo-iasd-${state.junta.fecha || todayISO()}.json`, { type: 'application/json' });
+  const u = URL.createObjectURL(file), a = document.createElement('a'); a.href = u; a.download = file.name; a.click(); setTimeout(() => URL.revokeObjectURL(u), 1000);
+  showToast('Respaldo descargado');
 }
+
 async function importarPaqueteCompleto(e) {
   const f = e.target.files && e.target.files[0]; if (!f) return;
   try {
     const pkg = JSON.parse(await f.text()); if (pkg.app !== 'secretaria-iasd-v1') return showToast('Archivo no válido');
-    isApplyingRemote = true;
-    if (pkg.state) state = { ...createEmptyState(), ...pkg.state };
-    if (pkg.libros) { libros = pkg.libros; saveLibros({ skipSync:true }); }
-    if (pkg.historial) localStorage.setItem(LS_HISTORY, JSON.stringify(pkg.historial));
-    if (pkg.plantilla) localStorage.setItem(LS_TEMPLATE, pkg.plantilla);
-    if (pkg.pdfs) { for (const [id, info] of Object.entries(pkg.pdfs)) { const b = dataURLToBlob(info.dataUrl); await idbPutFile(id, { blob: b, name: info.name, type: b.type }); } }
-    saveState({ skipSync:true }); renderAll(); isApplyingRemote = false; closeModal('modal-sync'); showToast('¡Todo cargado!');
+    applyCloudPayload(pkg, Date.now()); await pushToCloud(); closeModal('modal-sync'); showToast('Respaldo cargado');
   } catch(err) { showToast('Error al leer archivo'); }
   e.target.value = '';
 }
-window.addEventListener('load', () => {
-  const code = new URLSearchParams(location.search).get('vincular');
-  if (code) { document.getElementById('join-code-input').value = code; openSyncModal(); setTimeout(() => conectarComoCelular(code), 800); }
+
+window.addEventListener('load', async () => {
+  if (initSupabaseClient()) {
+    const { data } = await sb.auth.getSession();
+    if (data && data.session && data.session.user) { cloudUser = data.session.user; await onUserSignedIn(); }
+    else refreshAuthUI();
+  }
 });
+document.addEventListener('visibilitychange', () => { if (!document.hidden && cloudUser) pullFromCloud(false); });
