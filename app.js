@@ -16,13 +16,13 @@ async function idbDeleteFile(key) { const db = await openDB(); return new Promis
 
 const LS_CURRENT = 'iasd_acta_actual_v1', LS_HISTORY = 'iasd_actas_historial_v1', LS_TEMPLATE = 'iasd_miembros_base_v1', LS_BOOKS = 'iasd_libros_meta_v1', LS_SYNC_CODE = 'iasd_sync_code_v1';
 const DEFAULT_BOOKS = [
-  { id: 'book_1', nombre: 'Manual de la Iglesia', desc: 'Normas y procedimientos oficiales IASD', url: '', pdfName: '' },
-  { id: 'book_2', nombre: 'Libro de Actas', desc: 'Archivo histórico de juntas administrativas', url: '', pdfName: '' },
+  { id: 'book_1', nombre: 'Manual de la Iglesia', desc: 'Normas y procedimientos IASD', url: '', pdfName: '' },
+  { id: 'book_2', nombre: 'Libro de Actas', desc: 'Archivo histórico de juntas', url: '', pdfName: '' },
   { id: 'book_3', nombre: 'Registro de Feligresía', desc: 'Control de miembros y traslados', url: '', pdfName: '' },
   { id: 'book_4', nombre: 'Libro de Bautismos', desc: 'Actas de bautismos y profesión de fe', url: '', pdfName: '' },
-  { id: 'book_5', nombre: 'Registro de Matrimonios', desc: 'Actas de ceremonias matrimoniales', url: '', pdfName: '' },
-  { id: 'book_6', nombre: 'Libro de Dedicación de Niños', desc: 'Registro de presentaciones infantiles', url: '', pdfName: '' },
-  { id: 'book_7', nombre: 'Reglamentos / Estatutos', desc: 'Estatutos locales y políticas de Asociación', url: '', pdfName: '' }
+  { id: 'book_5', nombre: 'Registro de Matrimonios', desc: 'Actas de matrimonios', url: '', pdfName: '' },
+  { id: 'book_6', nombre: 'Libro de Dedicación de Niños', desc: 'Presentaciones infantiles', url: '', pdfName: '' },
+  { id: 'book_7', nombre: 'Reglamentos / Estatutos', desc: 'Estatutos locales y políticas', url: '', pdfName: '' }
 ];
 
 function todayISO() { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`; }
@@ -126,7 +126,7 @@ function renderAsistencia() {
   const c = getPresentesCount();
   document.getElementById('display-presentes').textContent = c; document.getElementById('manual-presentes-input').value = c;
   document.getElementById('list-count-pill').textContent = `${state.asistencia.lista.length} en lista`;
-  document.getElementById('counter-mode-label').textContent = state.asistencia.manualCount === null ? 'Calculado automáticamente' : 'Ajuste manual activo';
+  document.getElementById('counter-mode-label').textContent = state.asistencia.manualCount === null ? 'Automático' : 'Ajuste manual';
   document.getElementById('asistencia-list').innerHTML = state.asistencia.lista.length
     ? state.asistencia.lista.map((a,i) => `<div class="list-row"><div><strong>${i+1}. ${escapeHtml(a.nombre)}</strong><div style="color:var(--muted);font-size:14px;">Cargo: <strong>${escapeHtml(a.cargo)}</strong></div></div><button type="button" class="btn btn-danger btn-sm" onclick="removeAsistente('${a.id}')">🗑️ Quitar</button></div>`).join('')
     : '<div style="color:var(--muted);text-align:center;padding:16px;">Sin asistentes registrados.</div>';
@@ -147,46 +147,4 @@ function renderAgenda() {
     ? state.agenda.map((x,i) => `<div class="list-row ${x.tratado?'done':''}"><div style="display:flex;align-items:flex-start;gap:10px;flex:1;min-width:200px;"><input type="checkbox" class="check-big" ${x.tratado?'checked':''} onchange="toggleAgendaTratado('${x.id}')" /><div><strong style="${x.tratado?'text-decoration:line-through;color:var(--success);':''}">${i+1}. ${escapeHtml(x.titulo)}</strong>${x.notas?`<div style="font-size:13px;color:var(--muted);">${escapeHtml(x.notas)}</div>`:''}</div></div><div style="display:flex;gap:8px;"><button type="button" class="btn btn-primary btn-sm" onclick="convertirAgendaEnMinuta('${x.id}')">🗳️ A Minuta</button><button type="button" class="btn btn-danger btn-sm" onclick="removeAgendaItem('${x.id}')">🗑️</button></div></div>`).join('')
     : '<div style="color:var(--muted);text-align:center;padding:16px;">No hay puntos en agenda.</div>';
   updateTopCounters();
-}
-
-function calcTesoreria() {
-  const ant = parseFloat(state.tesoreria.saldoAnterior)||0, diez = parseFloat(state.tesoreria.diezmos)||0, ofr = parseFloat(state.tesoreria.ofrendas)||0, loc = parseFloat(state.tesoreria.fondosLocales)||0, sal = parseFloat(state.tesoreria.salidas)||0;
-  const totalEnt = diez + ofr + loc, calcAct = ant + totalEnt - sal;
-  return { ant, diez, ofr, loc, totalEnt, sal, finalAct: state.tesoreria.editarManual ? (parseFloat(state.tesoreria.saldoActualManual)||0) : calcAct };
-}
-function renderTesoreria() {
-  const t = state.tesoreria, c = calcTesoreria();
-  document.getElementById('tes-saldo-ant').value = t.saldoAnterior; document.getElementById('tes-diezmos').value = t.diezmos;
-  document.getElementById('tes-ofrendas').value = t.ofrendas; document.getElementById('tes-locales').value = t.fondosLocales;
-  document.getElementById('tes-salidas').value = t.salidas; document.getElementById('tes-obs').value = t.observaciones;
-  document.getElementById('tes-manual-check').checked = !!t.editarManual;
-  const act = document.getElementById('tes-saldo-actual'); act.readOnly = !t.editarManual; act.value = t.editarManual ? t.saldoActualManual : c.finalAct.toFixed(2);
-  document.getElementById('sum-ant').textContent = formatMoney(c.ant); document.getElementById('sum-ent').textContent = formatMoney(c.totalEnt);
-  document.getElementById('sum-sal').textContent = formatMoney(c.sal); document.getElementById('sum-act').textContent = formatMoney(c.finalAct);
-}
-[['tes-saldo-ant','saldoAnterior'],['tes-diezmos','diezmos'],['tes-ofrendas','ofrendas'],['tes-locales','fondosLocales'],['tes-salidas','salidas'],['tes-saldo-actual','saldoActualManual'],['tes-obs','observaciones']].forEach(([id,p]) => {
-  document.getElementById(id).addEventListener('input', e => { state.tesoreria[p] = e.target.value; renderTesoreria(); saveState(); });
-});
-document.getElementById('tes-manual-check').addEventListener('change', e => { state.tesoreria.editarManual = e.target.checked; if (e.target.checked && !state.tesoreria.saldoActualManual) state.tesoreria.saldoActualManual = calcTesoreria().finalAct.toFixed(2); renderTesoreria(); saveState(); });
-
-function addRolRow() { state.roles.push({ id: 'rol_'+Date.now()+Math.random().toString(16).slice(2,6), fecha: state.junta.fecha||todayISO(), culto: 'Sábado - Culto Divino', predicador: '', anciano: '' }); renderRoles(); saveState(); }
-function updateRol(id,p,v) { const r = state.roles.find(x => x.id === id); if (r) { r[p] = v; if (p==='fecha') { const el = document.getElementById('rolday_'+id); if (el) el.textContent = getDayName(v); } saveState(); } }
-function removeRol(id) { state.roles = state.roles.filter(r => r.id !== id); renderRoles(); saveState(); }
-function renderRoles() {
-  document.getElementById('roles-tbody').innerHTML = state.roles.length
-    ? state.roles.map(r => `<tr><td><input type="date" value="${escapeHtml(r.fecha)}" onchange="updateRol('${r.id}','fecha',this.value)" /><small id="rolday_${r.id}" style="color:var(--muted);font-weight:700;">${escapeHtml(getDayName(r.fecha))}</small></td><td><input type="text" list="cultos-sugeridos" value="${escapeHtml(r.culto)}" oninput="updateRol('${r.id}','culto',this.value)" /></td><td><input type="text" value="${escapeHtml(r.predicador)}" placeholder="Predicador" oninput="updateRol('${r.id}','predicador',this.value)" /></td><td><input type="text" value="${escapeHtml(r.anciano)}" placeholder="Anciano" oninput="updateRol('${r.id}','anciano',this.value)" /></td><td><button type="button" class="btn btn-danger btn-sm" onclick="removeRol('${r.id}')">🗑️</button></td></tr>`).join('')
-    : '<tr><td colspan="5" style="text-align:center;color:var(--muted);padding:16px;">Sin fechas asignadas.</td></tr>';
-}
-
-function getMesAnioFromJunta() { const p = (state.junta.fecha||todayISO()).split('-'); return p.length>=2 ? `${p[1].padStart(2,'0')}-${p[0]}` : `12-${new Date().getFullYear()}`; }
-function getNextMinutaCode() { let m = 0; state.minutas.forEach(x => { const p = parseInt((x.codigo||'').split('/')[0],10); if (!isNaN(p) && p > m) m = p; }); return `${String(m+1).padStart(3,'0')}/${getMesAnioFromJunta()}`; }
-function addMinuta(pre = {}) { state.minutas.push({ id: 'min_'+Date.now()+Math.random().toString(16).slice(2,6), codigo: getNextMinutaCode(), titulo: pre.titulo||'', descripcion: pre.descripcion||'', favor: 0, contra: 0, abstenciones: 0 }); renderMinutas(); saveState(); }
-function updateMinuta(id,p,v) { const m = state.minutas.find(x => x.id === id); if (!m) return; m[p] = (p==='favor'||p==='contra'||p==='abstenciones') ? Math.max(0, parseInt(v,10)||0) : v; saveState(); }
-function adjustVote(id,p,d) { const m = state.minutas.find(x => x.id === id); if (!m) return; m[p] = Math.max(0, (parseInt(m[p],10)||0)+d); renderMinutas(); saveState(); }
-function votarUnanimidad(id) { const m = state.minutas.find(x => x.id === id); if (!m) return; m.favor = getPresentesCount(); m.contra = 0; m.abstenciones = 0; renderMinutas(); saveState(); showToast(`Unanimidad (${m.favor})`); }
-function removeMinuta(id) { if (!confirm('¿Eliminar minuta?')) return; state.minutas = state.minutas.filter(m => m.id !== id); renderMinutas(); saveState(); }
-function syncMinutasMesAnio() { const s = getMesAnioFromJunta(); state.minutas.forEach((m,i) => { m.codigo = `${(m.codigo||'').split('/')[0]||String(i+1).padStart(3,'0')}/${s}`; }); renderMinutas(); saveState(); showToast(`Actualizado a /${s}`); }
-function renderMinutas() {
-  const pres = getPresentesCount();
-  document.getElementById('minutas-list').innerHTML = state.minutas.length
-    ? state.minutas.map(m => `<div class="minuta-card"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px;"><div style="display:flex;align-items:center;ga
+                                     }
