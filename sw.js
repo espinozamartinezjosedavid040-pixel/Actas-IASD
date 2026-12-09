@@ -1,4 +1,4 @@
-const CACHE_NAME = 'actas-iasd-v2';
+const CACHE_NAME = 'actas-iasd-v3';
 const ASSETS = ['./', './index.html', './styles.css', './app.js', './app2.js', './app3.js', './sync.js', './manifest.json', './icon.svg'];
 
 self.addEventListener('install', (e) => {
